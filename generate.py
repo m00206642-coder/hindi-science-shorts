@@ -1,0 +1,39 @@
+import os,json,urllib.request,datetime,subprocess
+from pathlib import Path
+import edge_tts,asyncio
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+from PIL import Image,ImageDraw,ImageFont
+
+def request(url,data=None):
+    req=urllib.request.Request(url,data=json.dumps(data).encode() if data else None,headers={"Content-Type":"application/json","x-goog-api-key":os.environ["GEMINI_API_KEY"]})
+    with urllib.request.urlopen(req,timeout=90) as r:return json.load(r)
+
+models=request("https://generativelanguage.googleapis.com/v1beta/models")["models"]
+model=next(m["name"] for m in models if "generateContent" in m.get("supportedGenerationMethods",[]) and "flash" in m["name"] and not any(x in m["name"] for x in ["image","audio","tts","live","preview"]))
+prompt="Create an original accurate Hindi science or astronomy short for "+str(datetime.date.today())+". Return JSON with title, source (a real NASA or ESA educational URL), and scenes (5 short Hindi narration strings, total 75-100 words). Avoid sensational misinformation. No markdown."
+res=request("https://generativelanguage.googleapis.com/v1beta/"+model+":generateContent",{"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseMimeType":"application/json"}})
+d=json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+Path("output").mkdir(exist_ok=True)
+font=ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",62)
+async def render():
+    for i,s in enumerate(d["scenes"]):
+        await edge_tts.Communicate(s,"hi-IN-MadhurNeural").save(f"output/{i}.mp3")
+        im=Image.new("RGB",(1080,1920),(12,20,45))
+        draw=ImageDraw.Draw(im)
+        lines=[]; line=""
+        for w in s.split():
+            if draw.textlength(line+" "+w,font=font)>900:lines.append(line);line=w
+            else:line=(line+" "+w).strip()
+        lines.append(line)
+        draw.multiline_text((540,960),"\n".join(lines),font=font,fill="white",anchor="mm",align="center",spacing=24)
+        im.save(f"output/{i}.png")
+        subprocess.run(["ffmpeg","-y","-loop","1","-i",f"output/{i}.png","-i",f"output/{i}.mp3","-c:v","libx264","-pix_fmt","yuv420p","-r","30","-c:a","aac","-shortest",f"output/{i}.mp4"],check=True)
+    Path("output/list.txt").write_text("\n".join(f"file '{i}.mp4'" for i in range(len(d["scenes"]))))
+    subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i","output/list.txt","-c","copy","output/short.mp4"],check=True)
+asyncio.run(render())
+if os.environ.get("UPLOAD_PRIVATE")=="true":
+    creds=Credentials(None,refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"],token_uri="https://oauth2.googleapis.com/token",client_id=os.environ["YOUTUBE_CLIENT_ID"],client_secret=os.environ["YOUTUBE_CLIENT_SECRET"])
+    result=build("youtube","v3",credentials=creds).videos().insert(part="snippet,status",body={"snippet":{"title":d["title"][:95],"description":"AI-assisted educational draft. Verify source before publication: "+d["source"],"categoryId":"28"},"status":{"privacyStatus":"private"}},media_body=MediaFileUpload("output/short.mp4",resumable=True)).execute()
+    print("Private upload:",result["id"])

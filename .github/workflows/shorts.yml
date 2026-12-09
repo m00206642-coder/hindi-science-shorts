@@ -21,7 +21,9 @@ jobs:
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           UPLOAD_PRIVATE: 'true'
-      - uses: actions/upload-artifact@v4
+      - name: Save rendered video even if YouTube upload fails
+        if: ${{ always() && hashFiles('output/short.mp4') != '' }}
+        uses: actions/upload-artifact@v4
         with:
           name: science-short
           path: output/short.mp4

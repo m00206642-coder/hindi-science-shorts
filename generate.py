@@ -8,7 +8,19 @@ from PIL import Image,ImageDraw,ImageFont
 
 def request(url,data=None):
     req=urllib.request.Request(url,data=json.dumps(data).encode() if data else None,headers={"Content-Type":"application/json","x-goog-api-key":os.environ["GEMINI_API_KEY"]})
-    with urllib.request.urlopen(req,timeout=90) as r:return json.load(r)
+    import time
+    from urllib.error import HTTPError, URLError
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req,timeout=45) as r:return json.load(r)
+        except (HTTPError, URLError, TimeoutError) as exc:
+            if isinstance(exc, HTTPError) and exc.code not in (429, 500, 502, 503, 504):
+                raise
+            if attempt == 4:
+                raise
+            delay = 5 * 2**attempt
+            print(f"Temporary API failure; retrying in {delay}s", flush=True)
+            time.sleep(delay)
 
 models=request("https://generativelanguage.googleapis.com/v1beta/models")["models"]
 model=next(m["name"] for m in models if "generateContent" in m.get("supportedGenerationMethods",[]) and "flash" in m["name"] and not any(x in m["name"] for x in ["image","audio","tts","live","preview"]))

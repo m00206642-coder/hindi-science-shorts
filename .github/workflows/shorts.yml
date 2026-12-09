@@ -1,10 +1,14 @@
 name: Science Shorts test
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/shorts.yml']
 permissions:
   contents: read
 jobs:
   generate:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Run cinematic preview without YouTube upload'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
